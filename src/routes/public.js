@@ -20,7 +20,8 @@ const { renderMarkup } = require('../lib/markup');
 const { formatUpdated } = require('../lib/format');
 
 const { recordUsage } = require('../lib/usage');
-const { isRoundRobinFirst, isThreeGroupFinals, isPlacementFinal, finalPlacings } = require('../lib/knockoutResult');
+const { isRoundRobinFirst, isThreeGroupFinals, isPlacementFinal, isKnockout8, finalPlacings } = require('../lib/knockoutResult');
+const { placings8 } = require('../lib/knockout8');
 const { getFinalsGroups } = require('../lib/finalsGroups');
 const { createLimiter } = require('../middleware/loginLimiter');
 
@@ -189,8 +190,12 @@ router.get('/league/:id/bracket', (req, res) => {
   const finalsGroups = isThreeGroupFinals(league) ? getFinalsGroups(db, league.id) : [];
   const selectedGroup = finalsGroups.find((g) => g.stage === req.query.group) || finalsGroups[0] || null;
 
-  const placementRounds = isPlacementFinal(league) ? getRoundsWithMatches(db, league.id, 'cup') : [];
-  const placings = isPlacementFinal(league) ? finalPlacings(placementRounds.flatMap((r) => r.matches)) : null;
+  const placementRounds = isPlacementFinal(league) || isKnockout8(league) ? getRoundsWithMatches(db, league.id, 'cup') : [];
+  const placings = isPlacementFinal(league)
+    ? finalPlacings(placementRounds.flatMap((r) => r.matches))
+    : isKnockout8(league)
+      ? placings8(placementRounds.flatMap((r) => r.matches))
+      : null;
 
   res.render('public/bracket', {
     league,

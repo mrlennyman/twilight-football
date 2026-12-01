@@ -1,0 +1,27 @@
+<%# Expects: league, stageComplete, tieBlocks (main table), cupRounds (the quarter-finals, semi-finals and finals once drawn) %>
+<% if (cupRounds.length === 0) { %>
+  <% if (stageComplete && tieBlocks.length > 0) { %>
+    <p class="muted">Settle the tied teams above first, because the order decides who plays who.</p>
+    <button type="button" disabled>Draw the quarter-finals</button>
+  <% } else if (stageComplete) { %>
+    <p class="muted">The league table is final. Drawing the quarter-finals puts 1st v 8th, 2nd v 7th, 3rd v 6th and 4th v 5th on the same night, straight after the last league round. The semi-finals and finals are set up for the following week and fill in with teams as the results go in. Group results are locked once it is drawn.</p>
+    <form method="POST" action="/admin/league/<%= league.id %>/generate-knockout8">
+      <button type="submit">Draw the quarter-finals</button>
+    </form>
+  <% } else { %>
+    <p class="muted">Available once every league game has a result.</p>
+  <% } %>
+<% } else { %>
+  <%- include('../partials/round-list', { rounds: cupRounds, editable: true, knockout: true, league }) %>
+  <p class="help">Every match needs a winner: if it is a draw, pick who won the shootout. Winners and losers move into the next round by themselves.</p>
+  <details class="reset-brackets">
+    <summary>Reset the finals (a league score was wrong)</summary>
+    <form method="POST" action="/admin/league/<%= league.id %>/knockouts/reset" class="admin-form">
+      <p class="callout">This deletes the quarter-finals, semi-finals and finals and their results, and unlocks the league results so you can correct them. A safety copy of the database is saved first. Then draw the quarter-finals again.</p>
+      <label>Type the league name (<strong><%= league.name %></strong>) to confirm
+        <input type="text" name="confirm_name" autocomplete="off" required>
+      </label>
+      <button type="submit">Reset the finals</button>
+    </form>
+  </details>
+<% } %>

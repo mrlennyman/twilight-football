@@ -43,7 +43,20 @@ When the last group game has been played, there is one more round. The table is 
 Each pair plays for those two places, so every team plays one more game and finishes with a final placing.
 `;
 
+const DEFAULT_BLURB_KO8 = `# How the finals work
+
+When the league table is final, the top 8 play **quarter-finals**: 1st v 8th, 2nd v 7th, 3rd v 6th and 4th v 5th.
+
+Then everyone keeps playing:
+
+- The four winners play **semi-finals**, and so do the four losers.
+- Then four more games: the **winners' final** (1st & 2nd place), the **3rd & 4th place** game, the **losers' final** (5th & 6th place) and the **7th & 8th place** game.
+
+Every team plays in every round and finishes with a final place from 1st to 8th.
+`;
+
 const standardFor = (league) =>
+  league && league.finals_format === 'knockout8' ? DEFAULT_BLURB_KO8 :
   league && league.finals_format === 'three_rr' ? DEFAULT_BLURB_RR : league && league.finals_format === 'placement' ? DEFAULT_BLURB_PLACEMENT : DEFAULT_BLURB;
 
 const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').trim();
@@ -52,7 +65,7 @@ const clean = (text) => String(text ?? '').replace(/\r\n?/g, '\n').trim();
 function getFinalsBlurb(league) {
   const saved = clean(league && league.finals_blurb);
   if (saved) return saved;
-  return league && (league.finals_format === 'three' || league.finals_format === 'three_rr' || league.finals_format === 'placement') ? clean(standardFor(league)) : '';
+  return league && (league.finals_format === 'three' || league.finals_format === 'three_rr' || league.finals_format === 'placement' || league.finals_format === 'knockout8') ? clean(standardFor(league)) : '';
 }
 
 const finalsBlurbHtml = (league) => renderMarkup(getFinalsBlurb(league));

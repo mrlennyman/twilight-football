@@ -4,7 +4,8 @@ const { checkPassword, requireAdmin, safeReturnTo } = require('../middleware/aut
 const { createLimiter } = require('../middleware/loginLimiter');
 const { computeStandings, getOpenTieBlocks, groupStageComplete } = require('../lib/standings');
 const { generateGroupStageSchedule, generateCupAndPlate, generateCupPlateBowl, generatePlacementRound, generateTableRound, addDays, addMinutes } = require('../lib/schedule');
-const { tryFillFinal, feedOf, slotName, bracketSize, stageName, isThreeGroupFinals, isRoundRobinFirst, isPlacementFinal, isPlacementSlot, matchLabel } = require('../lib/knockoutResult');
+const { tryFillFinal, feedOf, slotName, bracketSize, stageName, isThreeGroupFinals, isRoundRobinFirst, isPlacementFinal, isPlacementSlot, isKnockout8, matchLabel } = require('../lib/knockoutResult');
+const { isKo8Slot, ko8Tag, generateKnockout8, ko8Dependents, fillKnockout8 } = require('../lib/knockout8');
 const { getFinalsGroups, getFinalsState } = require('../lib/finalsGroups');
 const { planFinalsGroups, planFinalsKnockouts, insertFinalsRounds } = require('../lib/finalsActions');
 const { findDemoLeague, createDemoLeague } = require('../lib/demoLeague');
@@ -950,7 +951,7 @@ router.post('/league/:id/tie-break', (req, res) => {
 router.post('/league/:id/generate-knockouts', (req, res) => {
   const league = getLeague(db, req.params.id);
   if (!league) return res.status(404).render('404');
-  if (isRoundRobinFirst(league) || isPlacementFinal(league)) return res.redirect(`/admin/league/${league.id}/results`);
+  if (isRoundRobinFirst(league) || isPlacementFinal(league) || isKnockout8(league)) return res.redirect(`/admin/league/${league.id}/results`);
 
   const alreadyGenerated = db
     .prepare("SELECT COUNT(*) AS c FROM rounds WHERE league_id = ? AND stage IN ('cup', 'plate', 'bowl')")
@@ -1049,6 +1050,46 @@ router.post('/league/:id/generate-knockouts', (req, res) => {
   persist();
 
   res.redirect(`/admin/league/${league.id}/results`);
+});
+
+// "Everyone keeps playing": quarter-finals 1v8, 2v7, 3v6, 4v5 on the same night straight after the last league round, then
+// semi-finals and finals a week later (those start with no teams and fill in as results go in).
+router.post('/league/:id/generate-knockout8', (req, res) => {
+  const league = getLeague(db, req.params.id);
+  if (!league) return res.status(404).render('404');
+  const back = `/admin/league/${league.id}/results`;
+  if (!isKnockout8(league)) return res.redirect(back);
+  const already = db.prepare("SELECT COUNT(*) AS c FROM rounds WHERE league_id = ? AND stage IN ('cup', 'plate', 'bowl')").get(league.id).c;
+  if (already > 0 || !groupStageComplete(db, league.id)) return res.redirect(back);
+
+  const standings = computeStandings(db, league.id);
+  if (standings.length !== 8) return fail(res, 'This finals format needs exactly 8 teams in the league.');
+  const openTies = standings.filter((s) => s.tied && !s.tieResolved);
+  if (openTies.length > 0) {
+    return fail(res, `${openTies.length} teams are still tied on points and goal difference (${openTies.map((t) => t.name).join(', ')}). Record the shootout results on the Results page first, because the order decides who plays who.`);
+  }
+  const pitchIds = getPitches(db).slice(0, league.num_pitches).map((p) => p.id);
+  if (pitchIds.length < 4) return fail(res, 'This finals format needs 4 pitches.');
+
+  const last = db
+    .prepare("SELECT round_number, week_number, date, kickoff_time FROM rounds WHERE league_id = ? AND stage = 'group' ORDER BY round_number DESC LIMIT 1")
+    .get(league.id);
+  const slotMinutes = league.slot_minutes || 15;
+  const rounds = generateKnockout8({
+    rankedTeamIds: standings.map((s) => s.teamId),
+    pitchIds,
+    roundNumberStart: last.round_number + 1,
+    weekNumber: last.week_number,
+    qfDate: last.date,
+    qfTime: addMinutes(last.kickoff_time || league.kickoff_start_time || '17:00', slotMinutes),
+    nextDate: addDays(last.date, 7),
+    nextTime: league.kickoff_start_time || '17:00',
+    slotMinutes,
+    addMinutes,
+  });
+  if (!safetyBackup(res, 'knockout8')) return;
+  insertFinalsRounds(db, league.id, rounds);
+  res.redirect(back);
 });
 
 // Final round: pair the finished group table off from the top (1v2, 3v4 ...) in one more round, straight after the
@@ -1164,6 +1205,8 @@ router.post('/league/:id/knockout-results/match/:matchId', (req, res) => {
   }
   const laterPlayed = playedMatchFedBy(leagueId, match);
   if (laterPlayed) return fail(res, `Clear the ${slotName(laterPlayed.bracket_slot)} first.`);
+  const ko8Played = isKo8Slot(match.bracket_slot) ? ko8Dependents(db, leagueId, match).find((d) => d.match.status === 'played') : null;
+  if (ko8Played) return fail(res, `Clear the ${ko8Tag(ko8Played.match.bracket_slot)} first.`);
 
   const homeScore = parseScore(req.body.home_score);
   const awayScore = parseScore(req.body.away_score);
@@ -1187,6 +1230,7 @@ router.post('/league/:id/knockout-results/match/:matchId', (req, res) => {
   saveScore(db, match.id, homeScore, awayScore, penaltyWinnerId, actor(req));
 
   tryFillFinal(db, leagueId, match.stage);
+  if (isKo8Slot(match.bracket_slot)) fillKnockout8(db, leagueId);
   if (allBracketsComplete(leagueId) || placementComplete(leagueId)) {
     db.prepare("UPDATE leagues SET status = 'complete' WHERE id = ?").run(leagueId);
   }
@@ -1274,9 +1318,14 @@ router.post('/league/:id/knockout-results/match/:matchId/clear', (req, res) => {
   if (later && later.status === 'played') {
     return fail(res, `Clear the ${slotName(later.bracket_slot)} first.`);
   }
+  const ko8Deps = isKo8Slot(match.bracket_slot) ? ko8Dependents(db, leagueId, match) : [];
+  const ko8Played = ko8Deps.find((d) => d.match.status === 'played');
+  if (ko8Played) return fail(res, `Clear the ${ko8Tag(ko8Played.match.bracket_slot)} first.`);
 
   db.transaction(() => {
     clearScore(db, match.id, actor(req));
+    // an "everyone plays" match feeds the winner AND the loser onward: take both back out
+    for (const d of ko8Deps) db.prepare(`UPDATE matches SET ${d.side} = NULL WHERE id = ?`).run(d.match.id);
     if (later) {
       // A quarter-final feeds one side of its semi; a semi-final feeds both sides of the final.
       const feed = feedOf(match.bracket_slot);
@@ -1291,11 +1340,11 @@ router.post('/league/:id/knockout-results/match/:matchId/clear', (req, res) => {
 /** A final-round league is finished once every one of its final-round matches has a result. */
 function placementComplete(leagueId) {
   const league = getLeague(db, leagueId);
-  if (!isPlacementFinal(league)) return false;
+  if (!isPlacementFinal(league) && !isKnockout8(league)) return false;
   const row = db
     .prepare(
       `SELECT COUNT(*) AS total, SUM(CASE WHEN m.status = 'played' THEN 1 ELSE 0 END) AS played
-       FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND r.stage = 'cup' AND m.bracket_slot LIKE 'place_%'`
+       FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND r.stage = 'cup'`
     )
     .get(leagueId);
   return row.total > 0 && row.played === row.total;
@@ -1359,13 +1408,16 @@ router.get('/league/:id/finals-format', (req, res) => {
 router.post('/league/:id/finals-format', (req, res) => {
   const league = getLeague(db, req.params.id);
   if (!league) return res.status(404).render('404');
-  const wanted = ['three', 'three_rr', 'placement'].includes(req.body.format) ? req.body.format : 'standard';
+  const wanted = ['three', 'three_rr', 'placement', 'knockout8'].includes(req.body.format) ? req.body.format : 'standard';
   const numTeams = db.prepare('SELECT COUNT(*) AS n FROM teams WHERE league_id = ?').get(league.id).n;
   if (scheduleStats(league.id).knockoutRounds > 0) {
     return renderFinalsForm(res, league, { errors: ['The finals have already been drawn, so the format is locked. Reset the brackets on the Results page first if you need to change it.'] });
   }
   if (wanted === 'placement' && (numTeams < 4 || numTeams % 2 !== 0 || league.num_pitches < numTeams / 2)) {
     return renderFinalsForm(res, league, { errors: [`The final round needs an even number of teams (4 or more) and a pitch for every pair. This league has ${numTeams} teams and ${league.num_pitches} pitches.`] });
+  }
+  if (wanted === 'knockout8' && (numTeams !== 8 || league.num_pitches < 4)) {
+    return renderFinalsForm(res, league, { errors: [`This format needs exactly 8 teams and 4 pitches. This league has ${numTeams} teams and ${league.num_pitches} pitches.`] });
   }
   if ((wanted === 'three' || wanted === 'three_rr') && numTeams !== 12) {
     return renderFinalsForm(res, league, { errors: [`Cup / Plate / Bowl needs exactly 12 teams (three groups of 4). This league has ${numTeams}.`] });

@@ -22,6 +22,7 @@ const FEEDS = {
 };
 
 const isPlacementSlot = (slot) => typeof slot === 'string' && slot.startsWith('place_');
+const isKo8SlotName = (slot) => typeof slot === 'string' && slot.startsWith('k_');
 
 function ordinal(n) {
   const v = n % 100;
@@ -38,6 +39,7 @@ function placeLabel(slot) {
 
 /** "quarter-final", "semi-final" or "final" for a bracket slot. */
 function slotName(slot) {
+  if (isKo8SlotName(slot)) return slot.startsWith('k_qf') ? 'quarter-final' : slot.startsWith('k_s') ? 'semi-final' : 'final';
   if (isPlacementSlot(slot)) return 'placement match';
   if (slot === 'rr') return 'round-robin match';
   if (slot === 'final') return 'final';
@@ -48,6 +50,7 @@ function slotName(slot) {
 
 /** The plural heading for a round of a bracket, from the slot of its first match. */
 function roundName(slot) {
+  if (isKo8SlotName(slot)) return slot.startsWith('k_qf') ? 'Quarter-finals' : slot.startsWith('k_s') ? 'Semi-finals' : 'Finals';
   if (isPlacementSlot(slot)) return 'Final round';
   if (slot === 'rr') return 'Round robin';
   const name = slotName(slot);
@@ -108,10 +111,20 @@ const STAGE_NAMES = { cup: 'Cup', plate: 'Plate', bowl: 'Bowl' };
 const stageName = (stage) => STAGE_NAMES[stage] || 'Group';
 
 /** What to call a finals match in lists: "Cup semi-final", "Bowl round-robin match", "Final round" ... */
-const matchLabel = (stage, slot) => (isPlacementSlot(slot) ? 'Final round' : `${stageName(stage)} ${slotName(slot)}`);
+const matchLabel = (stage, slot) => (isPlacementSlot(slot) ? 'Final round' : isKo8SlotName(slot) ? 'Finals' : `${stageName(stage)} ${slotName(slot)}`);
 
 /** True when the league ends with a final round (1st v 2nd, 3rd v 4th ...) straight after its last group round. */
 const isPlacementFinal = (league) => !!league && league.finals_format === 'placement';
+
+/** True when the league ends with quarter-finals, then semis and finals where every team keeps playing (8 teams). */
+const isKnockout8 = (league) => !!league && league.finals_format === 'knockout8';
+
+/** What a final-round or "everyone plays" match is for, for the line under the teams ("" for any other match). */
+function slotTag(slot) {
+  if (isPlacementSlot(slot)) return placeLabel(slot);
+  if (isKo8SlotName(slot)) return require('./knockout8').ko8Tag(slot);
+  return '';
+}
 
 /**
  * Final placings from the final-round matches: each pair's winner takes the higher place (a draw goes to the
@@ -136,4 +149,4 @@ const isThreeGroupFinals = (league) => !!league && (league.finals_format === 'th
 /** True when those three groups play a round robin first and the knockouts the week after. */
 const isRoundRobinFirst = (league) => !!league && league.finals_format === 'three_rr';
 
-module.exports = { matchWinner, tryFillFinal, feedOf, slotName, roundName, bracketSize, stageName, isThreeGroupFinals, isRoundRobinFirst, isPlacementFinal, isPlacementSlot, placeLabel, matchLabel, finalPlacings };
+module.exports = { matchWinner, tryFillFinal, feedOf, slotName, roundName, bracketSize, stageName, isThreeGroupFinals, isRoundRobinFirst, isPlacementFinal, isPlacementSlot, placeLabel, matchLabel, finalPlacings, isKnockout8, slotTag };

@@ -1,13 +1,13 @@
-<%- include('../partials/header', { title: league.name + (isPlacementFinal(league) ? ' — Final round' : isThreeGroupFinals(league) ? ' — Finals' : ' — Cup / Plate') }) %>
+<%- include('../partials/header', { title: league.name + (isKnockout8(league) ? ' — Finals' : isPlacementFinal(league) ? ' — Final round' : isThreeGroupFinals(league) ? ' — Finals' : ' — Cup / Plate') }) %>
 <%- include('../partials/nav', { league, active: 'bracket' }) %>
 <%- include('../partials/league-title', { league }) %>
 
-<% if (isPlacementFinal(league)) { %>
+<% if (isPlacementFinal(league) || isKnockout8(league)) { %>
   <%- include('../partials/finals-blurb', { collapsible: true, open: placementRounds.length === 0 }) %>
   <% if (placementRounds.length === 0) { %>
-    <p>The final round will appear here once the last group game has been played.</p>
+    <p>The <%= isKnockout8(league) ? 'quarter-finals' : 'final round' %> will appear here once the last league game has been played.</p>
   <% } else { %>
-    <h2>The final round</h2>
+    <h2><%= isKnockout8(league) ? 'The finals' : 'The final round' %></h2>
     <%- include('../partials/round-list', { rounds: placementRounds, editable: false, linkTeams: true, league }) %>
     <% if (placings) { %>
       <h2>Final placings</h2>

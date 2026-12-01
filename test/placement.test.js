@@ -85,7 +85,7 @@ test('the option is on the Finals page, with sensible limits', async () => {
   const pub = await get('/league/bracket');
   assert.match(pub, /The final round/);
   assert.match(pub, /1st v 2nd/);
-  assert.match(pub, /will appear here once the last group game has been played/);
+  assert.match(pub, /will appear here once the last league game has been played/);
   assert.match(await get('/league'), /<span class="app-nav-label">Final round<\/span>/);
   assert.doesNotMatch(await get('/league'), /split-label|split-row/, 'no Top 4 / Bottom 4 bands for a final-round league');
 });
