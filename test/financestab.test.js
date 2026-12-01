@@ -97,7 +97,7 @@ test('after the draw: the quarter-finals sit with the last league night and the 
   assert.equal(tabsOf(adminFinals).find((t) => t.active).label, 'Finals');
   assert.match(adminFinals, /Semi-finals/);
   assert.match(adminFinals, /Winners(&#39;|') semi-final/);
-  assert.match(adminFinals, /action="\/admin\/league\/\d+\/knockout-results\/match\/\d+"/, 'each finals match has its own score form');
+  assert.match(adminFinals, />TBD</, 'a match with unknown teams can not be scored yet, so it has no score boxes');
   assert.doesNotMatch(adminFinals, /Save round/);
   const adminWeek6 = (await h.request('GET', `/admin/league/${ko}/results?week=6`)).text;
   assert.match(adminWeek6, /Finals on this night/);
@@ -110,9 +110,12 @@ test('after the draw: the quarter-finals sit with the last league night and the 
   await h.request('POST', '/admin/scorers', { name: 'Sam', password: 'sideline-1', league_id: String(ko) });
   const login = await fetch(h.base + '/admin/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ name: 'Sam', password: 'sideline-1' }).toString() });
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  const scorerPage = await (await fetch(h.base + `/admin/league/${ko}/results?week=7`, { headers: { cookie } })).text();
+  const scorerPage = await (await fetch(h.base + `/admin/league/${ko}/results?week=6`, { headers: { cookie } })).text();
   assert.deepEqual(tabsOf(scorerPage).map((t) => t.label), adminTabs);
-  assert.match(scorerPage, /knockout-results\/match/);
+  assert.match(scorerPage, /action="\/admin\/league\/\d+\/knockout-results\/match\/\d+"/, 'the quarter-finals have their own score forms');
+  // the finals are listed once (on their tab), not again at the bottom of every week
+  const bottom = scorerPage.split('<h2>Standings</h2>')[1] || '';
+  assert.doesNotMatch(bottom, /knockout-results\/match\/\d+"/, 'no second copy of the finals matches below the standings');
   const qf2 = h.db.prepare("SELECT m.id FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND m.bracket_slot = 'k_qf_2'").get(ko).id;
   const scored = await fetch(h.base + `/admin/league/${ko}/knockout-results/match/${qf2}`, { method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ home_score: '3', away_score: '1' }).toString() });
   assert.equal(scored.status, 302);
