@@ -5,15 +5,19 @@
 <h2>Fixtures</h2>
 <%- include('../partials/updated') %>
 
-<% if (weekNumbers.length === 0) { %>
+<% if (tabs.length === 0) { %>
   <p>The schedule hasn't been published yet — check back soon.</p>
 <% } else { %>
   <nav class="week-tabs">
-    <% weekNumbers.forEach(w => { %>
-      <a href="?week=<%= w %>" class="<%= w === selectedWeek ? 'active' : '' %>">Week <%= w %></a>
+    <% tabs.forEach(t => { %>
+      <a href="?week=<%= t.key %>" class="<%= selected && t.key === selected.key ? 'active' : '' %>"><%= t.label %></a>
     <% }) %>
   </nav>
-  <%- include('../partials/round-list', { rounds, editable: false, linkTeams: true }) %>
+  <% if (selected && selected.placeholder) { %>
+    <p class="callout"><%= isKnockout8(league) ? 'The quarter-finals, semi-finals and finals' : 'The finals' %> will appear here once the last league game has been played and they have been drawn. See the <strong>Finals</strong> tab for how they work.</p>
+  <% } else { %>
+    <%- include('../partials/round-list', { rounds, editable: false, linkTeams: true, league, showStage: true }) %>
+  <% } %>
 <% } %>
 
 <%- include('../partials/footer') %>

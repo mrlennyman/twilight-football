@@ -7,6 +7,9 @@ const {
   getTeams,
   getPlayers,
   getRoundsForWeek,
+  getFixtureWeeks,
+  getRoundsForFixtureWeek,
+  getDefaultFixtureTab,
   getRoundsWithMatches,
   getWeekNumbers,
   getDefaultWeek,
@@ -115,15 +118,15 @@ router.get('/league/:id/fixtures', (req, res) => {
   const league = findLeague(req);
   if (!league) return res.status(404).render('404');
 
-  const weekNumbers = getWeekNumbers(db, league.id);
-  const requestedWeek = Number.parseInt(req.query.week, 10);
-  const selectedWeek = weekNumbers.includes(requestedWeek) ? requestedWeek : getDefaultWeek(db, league.id);
-  const rounds = selectedWeek ? getRoundsForWeek(db, league.id, selectedWeek) : [];
+  // One tab per match night; a night with only finals on it is the "Finals" tab.
+  const tabs = getFixtureWeeks(db, league.id, league.finals_format);
+  const selected = tabs.find((t) => t.key === String(req.query.week)) || getDefaultFixtureTab(tabs);
+  const rounds = selected && !selected.placeholder ? getRoundsForFixtureWeek(db, league.id, selected.week) : [];
 
   res.render('public/fixtures', {
     league,
-    weekNumbers,
-    selectedWeek,
+    tabs,
+    selected,
     rounds,
     updatedText: formatUpdated(getLastUpdated(db, league.id)),
   });

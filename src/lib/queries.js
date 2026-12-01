@@ -108,6 +108,46 @@ function getDefaultWeek(db, leagueId, today = todayNZ()) {
   return (upcoming || weeks[weeks.length - 1]).week_number;
 }
 
+/**
+ * The tabs on the public Matches page: one per match night ("Week 1" ...), where a night that has only finals
+ * matches is called "Finals" (or "Finals 1", "Finals 2" when there are two such nights). Before the finals are drawn,
+ * a league with a finals format set still gets a "Finals" tab, with a note, so people know it is coming.
+ * Each tab: { key, week, label, date, placeholder }.
+ */
+const FINALS_FORMATS_WITH_OWN_NIGHT = ['knockout8', 'three', 'three_rr'];
+function getFixtureWeeks(db, leagueId, finalsFormat = null) {
+  const rows = db
+    .prepare(
+      `SELECT week_number, MIN(date) AS date, SUM(CASE WHEN stage = 'group' THEN 1 ELSE 0 END) AS group_rounds
+       FROM rounds WHERE league_id = ? GROUP BY week_number ORDER BY week_number`
+    )
+    .all(leagueId);
+  const finalsOnly = rows.filter((r) => r.group_rounds === 0);
+  const tabs = rows.map((r) => {
+    const finalsIndex = finalsOnly.indexOf(r);
+    const label = finalsIndex === -1 ? `Week ${r.week_number}` : finalsOnly.length === 1 ? 'Finals' : `Finals ${finalsIndex + 1}`;
+    return { key: String(r.week_number), week: r.week_number, label, date: r.date, placeholder: false };
+  });
+  if (rows.length > 0 && finalsOnly.length === 0 && FINALS_FORMATS_WITH_OWN_NIGHT.includes(finalsFormat)) {
+    tabs.push({ key: 'finals', week: null, label: 'Finals', date: null, placeholder: true });
+  }
+  return tabs;
+}
+
+/** Every round of one match night, group games and finals alike, in order. */
+function getRoundsForFixtureWeek(db, leagueId, weekNumber) {
+  const rounds = db.prepare('SELECT * FROM rounds WHERE league_id = ? AND week_number = ? ORDER BY round_number').all(leagueId, weekNumber);
+  const matchStmt = db.prepare(matchSelect);
+  return rounds.map((round) => ({ ...round, matches: matchStmt.all(round.id) }));
+}
+
+/** The tab to open: tonight's night or the next one coming up; once everything is over, the last one with fixtures. */
+function getDefaultFixtureTab(tabs, today = todayNZ()) {
+  const real = tabs.filter((t) => !t.placeholder);
+  if (real.length === 0) return tabs[0] || null;
+  return real.find((t) => t.date >= today) || real[real.length - 1];
+}
+
 function getPages(db, leagueId, { publishedOnly = false } = {}) {
   return db
     .prepare(
@@ -162,6 +202,9 @@ function firstNameLastInitial(fullName) {
 }
 
 module.exports = {
+  getFixtureWeeks,
+  getRoundsForFixtureWeek,
+  getDefaultFixtureTab,
   getAllLeagues,
   getLeague,
   getTeams,
