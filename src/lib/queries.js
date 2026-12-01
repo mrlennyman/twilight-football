@@ -126,10 +126,10 @@ function getFixtureWeeks(db, leagueId, finalsFormat = null) {
   const tabs = rows.map((r) => {
     const finalsIndex = finalsOnly.indexOf(r);
     const label = finalsIndex === -1 ? `Week ${r.week_number}` : finalsOnly.length === 1 ? 'Finals' : `Finals ${finalsIndex + 1}`;
-    return { key: String(r.week_number), week: r.week_number, label, date: r.date, placeholder: false };
+    return { key: String(r.week_number), week: r.week_number, label, date: r.date, placeholder: false, finalsOnly: finalsIndex !== -1 };
   });
   if (rows.length > 0 && finalsOnly.length === 0 && FINALS_FORMATS_WITH_OWN_NIGHT.includes(finalsFormat)) {
-    tabs.push({ key: 'finals', week: null, label: 'Finals', date: null, placeholder: true });
+    tabs.push({ key: 'finals', week: null, label: 'Finals', date: null, placeholder: true, finalsOnly: true });
   }
   return tabs;
 }

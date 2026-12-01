@@ -46,6 +46,14 @@ test('before the finals are drawn the Finals tab is a note', async () => {
   assert.doesNotMatch(finals, /match-card/);
   // a league without a finals format has no such tab
   assert.doesNotMatch(await page(std), />Finals</);
+
+  // the admin Results page has the tab too
+  const admin = (await h.request('GET', `/admin/league/${ko}/results`)).text;
+  assert.deepEqual(tabsOf(admin).map((t) => t.label), ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Finals']);
+  const adminFinals = (await h.request('GET', `/admin/league/${ko}/results?week=finals`)).text;
+  assert.equal(tabsOf(adminFinals).find((t) => t.active).label, 'Finals');
+  assert.match(adminFinals, /The finals haven&#39;t been drawn yet|The finals haven't been drawn yet/);
+  assert.doesNotMatch(adminFinals, /Save round/, 'no group scoring boxes on the Finals tab');
 });
 
 test('after the draw: the quarter-finals sit with the last league night and the semis and finals get the Finals tab', async () => {
@@ -81,6 +89,34 @@ test('after the draw: the quarter-finals sit with the last league night and the 
   await h.request('POST', `/admin/league/${ko}/knockout-results/match/${qf}`, { home_score: '2', away_score: '0' });
   const after = await page(ko, '7');
   assert.ok((after.match(/>TBD</g) || []).length < (finals.match(/>TBD</g) || []).length, 'the winner and loser of 1st v 8th now show');
+
+  // admin Results: the Finals tab holds the semis and finals to score; Week 6 shows its quarter-finals under the league round
+  const adminTabs = tabsOf((await h.request('GET', `/admin/league/${ko}/results`)).text).map((t) => t.label);
+  assert.deepEqual(adminTabs, ['Week 1', 'Week 2', 'Week 3', 'Week 4', 'Week 5', 'Week 6', 'Finals']);
+  const adminFinals = (await h.request('GET', `/admin/league/${ko}/results?week=7`)).text;
+  assert.equal(tabsOf(adminFinals).find((t) => t.active).label, 'Finals');
+  assert.match(adminFinals, /Semi-finals/);
+  assert.match(adminFinals, /Winners(&#39;|') semi-final/);
+  assert.match(adminFinals, /action="\/admin\/league\/\d+\/knockout-results\/match\/\d+"/, 'each finals match has its own score form');
+  assert.doesNotMatch(adminFinals, /Save round/);
+  const adminWeek6 = (await h.request('GET', `/admin/league/${ko}/results?week=6`)).text;
+  assert.match(adminWeek6, /Finals on this night/);
+  assert.match(adminWeek6, /Quarter-finals/);
+  assert.match(adminWeek6, /Group results are <strong>locked<\/strong>/, 'the league round is locked once the finals are drawn');
+  assert.doesNotMatch(adminWeek6, /Save round/);
+  assert.match(adminWeek6, /knockout-results\/match\/\d+/, 'but the quarter-finals have their own score forms');
+
+  // a scorer for this league sees the same tabs and can score finals matches from the Finals tab
+  await h.request('POST', '/admin/scorers', { name: 'Sam', password: 'sideline-1', league_id: String(ko) });
+  const login = await fetch(h.base + '/admin/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ name: 'Sam', password: 'sideline-1' }).toString() });
+  const cookie = login.headers.get('set-cookie').split(';')[0];
+  const scorerPage = await (await fetch(h.base + `/admin/league/${ko}/results?week=7`, { headers: { cookie } })).text();
+  assert.deepEqual(tabsOf(scorerPage).map((t) => t.label), adminTabs);
+  assert.match(scorerPage, /knockout-results\/match/);
+  const qf2 = h.db.prepare("SELECT m.id FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND m.bracket_slot = 'k_qf_2'").get(ko).id;
+  const scored = await fetch(h.base + `/admin/league/${ko}/knockout-results/match/${qf2}`, { method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ home_score: '3', away_score: '1' }).toString() });
+  assert.equal(scored.status, 302);
+  assert.equal(h.db.prepare('SELECT status FROM matches WHERE id = ?').get(qf2).status, 'played');
 });
 
 test('an ordinary Cup & Plate league gets a Finals tab for its finals night too, with Cup and Plate named', async () => {

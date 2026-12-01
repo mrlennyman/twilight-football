@@ -42,6 +42,9 @@ const {
   getPitches,
   getRoundsWithMatches,
   getRoundsForWeek,
+  getFixtureWeeks,
+  getRoundsForFixtureWeek,
+  getDefaultFixtureTab,
   getWeekNumbers,
   getNavCounts,
   getDefaultWeek,
@@ -839,8 +842,15 @@ router.get('/league/:id/results', (req, res) => {
   if (!league) return res.status(404).render('404');
 
   const weekNumbers = getWeekNumbers(db, league.id);
-  const selectedWeek = pickWeek(req.query.week, weekNumbers, getDefaultWeek(db, league.id));
+  // Tabs: the group weeks, plus a "Finals" tab for a night that has only finals on it (as on the public Matches page).
+  const tabs = getFixtureWeeks(db, league.id, league.finals_format);
+  const wanted = tabs.find((t) => t.key === String(req.query.week)) || getDefaultFixtureTab(tabs);
+  const finalsTab = wanted && wanted.finalsOnly ? wanted : null;
+  const selectedWeek = finalsTab ? null : pickWeek(wanted ? String(wanted.week) : req.query.week, weekNumbers, getDefaultWeek(db, league.id));
   const rounds = selectedWeek ? getRoundsForWeek(db, league.id, selectedWeek) : [];
+  // finals matches on the night being shown (a finals-only night, or finals played after the last league round)
+  const nightWeek = finalsTab ? (finalsTab.placeholder ? null : finalsTab.week) : selectedWeek;
+  const nightFinals = nightWeek ? getRoundsForFixtureWeek(db, league.id, nightWeek).filter((r) => r.stage !== 'group') : [];
   const standings = computeStandings(db, league.id);
   const stageComplete = groupStageComplete(db, league.id);
   const teams = getTeams(db, league.id);
@@ -863,6 +873,9 @@ router.get('/league/:id/results', (req, res) => {
   res.render('admin/results', {
     league,
     weekNumbers,
+    tabs,
+    finalsTab,
+    nightFinals,
     selectedWeek,
     rounds,
     standings,

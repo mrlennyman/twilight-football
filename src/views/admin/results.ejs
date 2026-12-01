@@ -16,14 +16,25 @@
     <p class="callout callout-warn"><a href="?week=<%= missed.week %>#round-<%= missed.roundId %>"><strong><%= missed.count %> match<%= missed.count === 1 ? '' : 'es' %> in earlier weeks <%= missed.count === 1 ? 'has' : 'have' %> no result</strong></a> - the first is in Round <%= missed.round %>. Tap to go there.</p>
   <% } %>
   <nav class="week-tabs">
-    <% weekNumbers.forEach(w => { %>
-      <a href="?week=<%= w %>" class="<%= w === selectedWeek ? 'active' : '' %>">Week <%= w %></a>
+    <% tabs.forEach(t => { %>
+      <a href="?week=<%= t.key %>" class="<%= (finalsTab ? t.key === finalsTab.key : t.week === selectedWeek) ? 'active' : '' %>"><%= t.label %></a>
     <% }) %>
   </nav>
+  <% if (finalsTab) { %>
+    <% if (finalsTab.placeholder || nightFinals.length === 0) { %>
+      <p class="callout">The finals haven't been drawn yet. They appear on this tab once the last league game has a result and you draw them (the button is under <strong>The finals</strong>, further down this page).</p>
+    <% } else { %>
+      <%- include('../partials/round-list', { rounds: nightFinals, editable: true, knockout: true, league, showStage: true }) %>
+    <% } %>
+  <% } else { %>
   <% if (groupLocked) { %>
-    <p class="callout">Group results are <strong>locked</strong> because the Cup and Plate brackets have been drawn. If a group score was wrong, use <em>Reset the brackets</em> under the knockouts heading below.</p>
+    <p class="callout">Group results are <strong>locked</strong> because the finals have been drawn. If a group score was wrong, use <em>Reset</em> under the finals heading below.</p>
   <% } %>
   <%- include('../partials/round-list', { rounds, editable: !groupLocked, league }) %>
+  <% if (nightFinals.length > 0) { %>
+    <h3>Finals on this night</h3>
+    <%- include('../partials/round-list', { rounds: nightFinals, editable: true, knockout: true, league, showStage: true }) %>
+  <% } %>
   <% if (!scorer && !groupLocked) { %>
     <details>
       <summary>Add an extra league round (paired from the table)</summary>
@@ -50,6 +61,7 @@
         </form>
       <% } %>
     </details>
+  <% } %>
   <% } %>
 <% } %>
 
