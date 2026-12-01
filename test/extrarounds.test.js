@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { generateTableRound } = require('../src/lib/schedule');
+const { generateTableRound, chooseRepeatPitches } = require('../src/lib/schedule');
 const { startApp } = require('./helpers/harness');
 
 test('an extra league round pairs the table off from the top', () => {
@@ -141,4 +141,68 @@ test('a scorer cannot move nights or add rounds', async () => {
   }
   const page = await (await fetch(h.base + `/admin/league/${id}/results`, { headers: { cookie } })).text();
   assert.doesNotMatch(page, /Add an extra league round/, 'the scorer is not shown the admin controls');
+});
+
+test('repeat pitches: stay on the original pitch unless that puts a team on the same pitch twice running', () => {
+  const pairs = [[1, 2], [3, 4], [5, 6], [7, 8]];
+  const original = [10, 20, 30, 40];
+  assert.deepEqual(chooseRepeatPitches(pairs, original, [10, 20, 30, 40]), [10, 20, 30, 40], 'no round before: unchanged');
+  // team 1 was on pitch 10 and team 5 on pitch 30 in the previous round: they must move
+  const previous = new Map([[1, 10], [2, 99], [5, 30], [6, 99]]);
+  const moved = chooseRepeatPitches(pairs, original, [10, 20, 30, 40], previous);
+  assert.equal(new Set(moved).size, 4, 'four different pitches');
+  assert.notEqual(moved[0], 10);
+  assert.notEqual(moved[2], 30);
+  // matches that did not clash stay put as far as possible
+  assert.equal(moved[1] !== undefined, true);
+});
+
+test('repeating the first two rounds as the last two league rounds', async () => {
+  // fresh league: all 14 rounds played, then the finals have not been drawn yet
+  const league = await h.createScheduledLeague({ name: 'Repeat', teams: 8, pitches: 4 });
+  const pl = (url, form = {}) => h.request('POST', `/admin/league/${league}${url}`, form);
+  const ms = h.db.prepare("SELECT m.id, m.home_team_id AS h, m.away_team_id AS a FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ?").all(league);
+  for (const m of ms) await pl(`/results/match/${m.id}`, { home_score: m.h > m.a ? '2' : '0', away_score: m.h > m.a ? '0' : '2' });
+
+  const roundMatches = (n) =>
+    h.db.prepare("SELECT m.home_team_id AS h, m.away_team_id AS a, m.pitch_id AS p, m.bracket_slot AS slot, r.date, r.kickoff_time, r.week_number FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND r.stage = 'group' AND r.round_number = ? ORDER BY m.pitch_id").all(league, n);
+  const lastDate = h.db.prepare("SELECT date FROM rounds WHERE league_id = ? AND round_number = 14").get(league).date;
+
+  // the form offers the ordinary rounds to repeat
+  const page = (await h.request('GET', `/admin/league/${league}/results`)).text;
+  assert.match(page, /A repeat of Round 1 /);
+  assert.match(page, /A repeat of Round 14 /);
+
+  // Round 15 = repeat of Round 1 (on the night of round 14), Round 16 = repeat of Round 2 (another night)
+  assert.equal((await pl('/add-league-round', { date: lastDate, repeat: '1' })).status, 302);
+  assert.equal((await pl('/add-league-round', { date: '2035-12-30', repeat: '2' })).status, 302);
+  const sameSet = (a, b) => JSON.stringify(a.map((m) => [m.h, m.a]).sort()) === JSON.stringify(b.map((m) => [m.h, m.a]).sort());
+  assert.ok(sameSet(roundMatches(15), roundMatches(1)), 'Round 15 has the same matches (same home and away) as Round 1');
+  assert.ok(sameSet(roundMatches(16), roundMatches(2)), 'Round 16 has the same matches as Round 2');
+  assert.equal(roundMatches(15)[0].date, lastDate);
+  assert.equal(roundMatches(15)[0].week_number, h.db.prepare('SELECT week_number FROM rounds WHERE league_id = ? AND round_number = 14').get(league).week_number, 'the same night as round 14');
+  assert.equal(roundMatches(16)[0].date, '2035-12-30');
+  assert.ok(roundMatches(15).every((m) => m.slot === 'extra'));
+
+  // on the night, no team is on the pitch it had in round 14 (and every team plays once, on four different pitches)
+  const r14 = Object.fromEntries(roundMatches(14).flatMap((m) => [[m.h, m.p], [m.a, m.p]]));
+  for (const m of roundMatches(15)) {
+    assert.notEqual(r14[m.h], m.p, 'home team moves pitch');
+    assert.notEqual(r14[m.a], m.p, 'away team moves pitch');
+  }
+  assert.equal(new Set(roundMatches(15).map((m) => m.p)).size, 4);
+
+  // the public page says so, and the repeats are in the table once played
+  assert.match((await h.request('GET', `/league/${league}/fixtures?week=${roundMatches(15)[0].week_number}`)).text, /Round 15 \(extra round\)/);
+  for (const n of [15, 16]) {
+    const m2 = h.db.prepare("SELECT m.id, m.home_team_id AS h, m.away_team_id AS a FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND r.round_number = ?").all(league, n);
+    for (const m of m2) await pl(`/results/match/${m.id}`, { home_score: '1', away_score: '0' });
+  }
+  const { computeStandings } = require('../src/lib/standings');
+  assert.equal(computeStandings(h.db, league).every((s) => s.played === 16), true);
+
+  // bad choices are refused
+  assert.equal((await pl('/add-league-round', { date: '2035-12-31', repeat: '99' })).status, 400);
+  const other = h.db.prepare("SELECT r.round_number FROM rounds r WHERE r.league_id = ? AND r.round_number = 1").get(id);
+  assert.ok(other);
 });

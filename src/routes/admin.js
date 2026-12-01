@@ -3,7 +3,7 @@ const db = require('../db');
 const { checkPassword, requireAdmin, safeReturnTo } = require('../middleware/auth');
 const { createLimiter } = require('../middleware/loginLimiter');
 const { computeStandings, getOpenTieBlocks, groupStageComplete } = require('../lib/standings');
-const { generateGroupStageSchedule, generateCupAndPlate, generateCupPlateBowl, generatePlacementRound, generateTableRound, addDays, addMinutes } = require('../lib/schedule');
+const { generateGroupStageSchedule, generateCupAndPlate, generateCupPlateBowl, generatePlacementRound, generateTableRound, chooseRepeatPitches, addDays, addMinutes } = require('../lib/schedule');
 const { tryFillFinal, feedOf, slotName, bracketSize, stageName, isThreeGroupFinals, isRoundRobinFirst, isPlacementFinal, isPlacementSlot, isKnockout8, matchLabel } = require('../lib/knockoutResult');
 const { isKo8Slot, ko8Tag, generateKnockout8, ko8Dependents, fillKnockout8 } = require('../lib/knockout8');
 const { getFinalsGroups, getFinalsState } = require('../lib/finalsGroups');
@@ -645,14 +645,47 @@ router.post('/league/:id/add-league-round', (req, res) => {
     .get(league.id);
   const sameNight = db.prepare("SELECT week_number FROM rounds WHERE league_id = ? AND stage = 'group' AND date = ? LIMIT 1").get(league.id, date);
   const kickoffTime = time || (date === last.date ? addMinutes(last.kickoff_time || '17:00', league.slot_minutes || 15) : league.kickoff_start_time || '17:00');
-  const rounds = generateTableRound({
-    rankedTeamIds: standings.map((s) => s.teamId),
-    pitchIds,
-    roundNumber: last.round_number + 1,
-    weekNumber: sameNight ? sameNight.week_number : last.week_number + 1,
-    date,
-    kickoffTime,
-  });
+  const roundNumber = last.round_number + 1;
+  const weekNumber = sameNight ? sameNight.week_number : last.week_number + 1;
+  let rounds;
+  const repeatNo = Number.parseInt(req.body.repeat, 10);
+  if (Number.isInteger(repeatNo) && repeatNo > 0) {
+    // Repeat an earlier round: the same matches (same home and away), moved to the new night.
+    const source = db.prepare("SELECT id FROM rounds WHERE league_id = ? AND stage = 'group' AND round_number = ?").get(league.id, repeatNo);
+    if (!source) return fail(res, `Round ${repeatNo} isn't one of this league's rounds.`);
+    const original = db
+      .prepare('SELECT home_team_id, away_team_id, pitch_id FROM matches WHERE round_id = ? ORDER BY pitch_id, id')
+      .all(source.id);
+    // the round just before this one on the same night, so no team is left on the same pitch twice running
+    const before = db
+      .prepare("SELECT id FROM rounds WHERE league_id = ? AND stage = 'group' AND date = ? ORDER BY round_number DESC LIMIT 1")
+      .get(league.id, date);
+    const previousPitch = new Map();
+    if (before) {
+      for (const m of db.prepare('SELECT home_team_id, away_team_id, pitch_id FROM matches WHERE round_id = ?').all(before.id)) {
+        previousPitch.set(m.home_team_id, m.pitch_id);
+        previousPitch.set(m.away_team_id, m.pitch_id);
+      }
+    }
+    const pitches = chooseRepeatPitches(original.map((m) => [m.home_team_id, m.away_team_id]), original.map((m) => m.pitch_id), pitchIds, previousPitch);
+    rounds = [{
+      roundNumber,
+      weekNumber,
+      stage: 'group',
+      date,
+      kickoffTime,
+      matches: original.map((m, i) => ({ homeTeamId: m.home_team_id, awayTeamId: m.away_team_id, pitchId: pitches[i], bracketSlot: 'extra' })),
+    }];
+  } else {
+    rounds = generateTableRound({
+      rankedTeamIds: standings.map((s) => s.teamId),
+      pitchIds,
+      roundNumber,
+      weekNumber,
+      date,
+      kickoffTime,
+    });
+  }
   if (!safetyBackup(res, 'extra-round')) return;
   insertFinalsRounds(db, league.id, rounds);
   res.redirect(back);
@@ -801,6 +834,14 @@ router.get('/league/:id/results', (req, res) => {
   const bowlRounds = getRoundsWithMatches(db, league.id, 'bowl');
   const finalsGroups = isRoundRobinFirst(league) ? getFinalsGroups(db, league.id) : [];
   const removableExtra = removableExtraRound(league.id);
+  const repeatChoices = db
+    .prepare(
+      `SELECT r.round_number, r.date FROM rounds r
+       WHERE r.league_id = ? AND r.stage = 'group'
+         AND NOT EXISTS (SELECT 1 FROM matches m WHERE m.round_id = r.id AND m.bracket_slot = 'extra')
+       ORDER BY r.round_number`
+    )
+    .all(league.id);
   const finalsState = isRoundRobinFirst(league) ? getFinalsState(db, league.id, finalsGroups) : null;
 
   res.render('admin/results', {
@@ -817,6 +858,7 @@ router.get('/league/:id/results', (req, res) => {
     finalsGroups,
     finalsState,
     removableExtra,
+    repeatChoices,
     tieBlocks: getOpenTieBlocks(db, league.id, standings),
     missed: missedResults(league.id),
     groupLocked: cupRounds.length > 0 || plateRounds.length > 0 || bowlRounds.length > 0,

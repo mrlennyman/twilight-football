@@ -518,7 +518,39 @@ function generateTableRound({ rankedTeamIds, pitchIds, roundNumber, weekNumber, 
   return [{ roundNumber, weekNumber, stage: 'group', date, kickoffTime, matches }];
 }
 
+/**
+ * Pitches for a repeated round. Keeps each match on its original pitch where it can, but never leaves a team on the
+ * pitch it played on in the round just before (same night). pairs = [[homeTeamId, awayTeamId], ...] in the original
+ * order, preferred = the original pitch ids, previousPitchByTeam = Map(teamId -> pitchId) for the round before.
+ */
+function chooseRepeatPitches(pairs, preferred, availablePitchIds, previousPitchByTeam = new Map()) {
+  let best = null;
+  const chosen = [];
+  const used = new Set();
+  function search(i, cost) {
+    if (best && cost >= best.cost) return;
+    if (i === pairs.length) {
+      best = { cost, pitches: chosen.slice() };
+      return;
+    }
+    for (const pitch of availablePitchIds) {
+      if (used.has(pitch)) continue;
+      let c = 0;
+      for (const team of pairs[i]) if (previousPitchByTeam.get(team) === pitch) c += 100; // same pitch two rounds running
+      if (pitch !== preferred[i]) c += 1; // otherwise stay as the original
+      used.add(pitch);
+      chosen.push(pitch);
+      search(i + 1, cost + c);
+      chosen.pop();
+      used.delete(pitch);
+    }
+  }
+  search(0, 0);
+  return best.pitches;
+}
+
 module.exports = {
+  chooseRepeatPitches,
   generateTableRound,
   generatePlacementRound,
   generateFinalsRoundRobins,

@@ -28,7 +28,13 @@
     <details>
       <summary>Add an extra league round (paired from the table)</summary>
       <form method="POST" action="/admin/league/<%= league.id %>/add-league-round" class="admin-form">
-        <p class="muted">Adds one more league round that counts in the table: the table is paired from the top - 1st v 2nd, 3rd v 4th and so on. You can add it ahead of time, so parents see it on the Fixtures page. <strong>If earlier games haven't been scored yet, the pairs come from the table as it stands right now.</strong> To pair from a later table, add it after those games are scored.</p>
+        <p class="muted">Adds one more league round that counts in the table. Either pair the table from the top (1st v 2nd, 3rd v 4th ...) or repeat an earlier round. You can add it ahead of time, so parents see it on the Fixtures page. <strong>If earlier games haven't been scored yet, a table pairing uses the table as it stands right now.</strong></p>
+        <label>How should it be paired?
+          <select name="repeat">
+            <option value="">From the table (1st v 2nd, 3rd v 4th ...)</option>
+            <% repeatChoices.forEach(c => { %><option value="<%= c.round_number %>">A repeat of Round <%= c.round_number %> (the same matches as <%= formatDate(c.date) %>)</option><% }) %>
+          </select>
+        </label>
         <label>Date
           <input type="date" name="date" required>
         </label>
