@@ -48,6 +48,28 @@
     </form>
   </details>
 
+  <% if (saved === 'moved') { %><p class="callout">Moved. The new date shows on the public Fixtures page, with a note that it was moved.</p><% } %>
+  <% if (movableNights.length > 0) { %>
+  <details>
+    <summary>Postpone or move a match night</summary>
+    <form method="POST" action="/admin/league/<%= league.id %>/schedule/move-night" class="admin-form">
+      <p class="muted">Moves every round of that night that still has games to play. Rounds already played stay where they are. Parents see the new date, with "moved from" beside it.</p>
+      <label>Which night
+        <select name="week">
+          <% movableNights.forEach(n => { %><option value="<%= n.week %>">Week <%= n.week %> - <%= formatDate(n.date) %> (round<%= n.rounds.length === 1 ? '' : 's' %> <%= n.rounds.join(', ') %>)</option><% }) %>
+        </select>
+      </label>
+      <label>New date
+        <input type="date" name="date" required>
+      </label>
+      <label>First kickoff that night <span class="muted">(blank = keep the existing times)</span>
+        <input type="time" name="time">
+      </label>
+      <button type="submit">Move it</button>
+    </form>
+  </details>
+  <% } %>
+
   <h2>Full schedule</h2>
   <%- include('../partials/round-list', { rounds: groupRounds, editable: false }) %>
 <% } %>

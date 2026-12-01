@@ -24,6 +24,25 @@
     <p class="callout">Group results are <strong>locked</strong> because the Cup and Plate brackets have been drawn. If a group score was wrong, use <em>Reset the brackets</em> under the knockouts heading below.</p>
   <% } %>
   <%- include('../partials/round-list', { rounds, editable: !groupLocked, league }) %>
+  <% if (!scorer && !groupLocked) { %>
+    <details>
+      <summary>Add an extra league round (paired from the table)</summary>
+      <% if (stageComplete) { %>
+        <form method="POST" action="/admin/league/<%= league.id %>/add-league-round" class="admin-form">
+          <p class="muted">Pairs the table from the top - 1st v 2nd, 3rd v 4th and so on - as one more league round that counts in the table. Use it on the night after the last round is scored, or any later date.</p>
+          <label>Date
+            <input type="date" name="date" required>
+          </label>
+          <label>Kickoff <span class="muted">(blank = straight after the last round if it is the same night, otherwise the usual first kickoff)</span>
+            <input type="time" name="time">
+          </label>
+          <button type="submit">Draw the extra round</button>
+        </form>
+      <% } else { %>
+        <p class="muted">Available once every league game so far has a result, because it is paired from the table.</p>
+      <% } %>
+    </details>
+  <% } %>
 <% } %>
 
 <h2>Standings</h2>

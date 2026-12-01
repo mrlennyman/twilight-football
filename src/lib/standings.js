@@ -97,8 +97,9 @@ function computeStandings(db, leagueId, { stage = 'group' } = {}) {
   // Ties are only actionable once every team has played out the full group
   // stage (that's when the top4/bottom4 split needs deciding) - flagging
   // them mid-season, when most teams are still tied at 0 pts, is just noise.
-  const groupStageDone =
-    rows.length > 0 && rows.every((r) => r.played === (rows.length - 1) * meetings);
+  const groupStageDone = roundRobin
+    ? rows.length > 0 && rows.every((r) => r.played === (rows.length - 1) * meetings)
+    : rows.length > 0 && groupStageComplete(db, leagueId); // extra league rounds mean "everyone has played 2x everyone" no longer applies
   if (!groupStageDone) {
     for (const row of rows) {
       row.tied = false;

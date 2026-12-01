@@ -34,6 +34,9 @@ test('computeStandings: no ties flagged mid-season, even when some teams share 0
   const db = makeTestDb();
   const teamIds = setupLeagueWithTeams(db, ['A', 'B', 'C', 'D']);
   addPlayedMatch(db, teamIds, 0, 1, 2, 0); // A beats B; C and D haven't played
+  // still to come: a scheduled match with no result, so the group stage is not finished
+  const round = db.prepare("INSERT INTO rounds (league_id, round_number, week_number, stage) VALUES (1, 2, 1, 'group')").run();
+  db.prepare("INSERT INTO matches (round_id, home_team_id, away_team_id, status) VALUES (?, ?, ?, 'scheduled')").run(round.lastInsertRowid, teamIds[2], teamIds[3]);
 
   const standings = computeStandings(db, 1);
   assert.ok(standings.every((row) => row.tied === false && row.tieResolved === true));

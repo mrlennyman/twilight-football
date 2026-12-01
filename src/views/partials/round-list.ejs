@@ -14,6 +14,7 @@ const canLink = typeof linkTeams !== 'undefined' && linkTeams && typeof league !
     <h3>
       <%= round.label || (round.stage === 'group' ? 'Round ' + round.round_number : roundName(round.matches[0] && round.matches[0].bracket_slot)) %>
       <span class="muted"><%= formatDate(round.date) %></span>
+      <% if (round.postponed_from) { %><span class="muted small">(moved from <%= formatDate(round.postponed_from) %>)</span><% } %>
       <% if (groupEditable) { %>
         <span class="round-count <%= scored === round.matches.length ? 'is-done' : '' %>"><%= scored %> of <%= round.matches.length %> scored</span>
       <% } %>

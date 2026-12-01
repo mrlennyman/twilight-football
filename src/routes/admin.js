@@ -3,12 +3,14 @@ const db = require('../db');
 const { checkPassword, requireAdmin, safeReturnTo } = require('../middleware/auth');
 const { createLimiter } = require('../middleware/loginLimiter');
 const { computeStandings, getOpenTieBlocks, groupStageComplete } = require('../lib/standings');
-const { generateGroupStageSchedule, generateCupAndPlate, generateCupPlateBowl, generatePlacementRound, addDays, addMinutes } = require('../lib/schedule');
+const { generateGroupStageSchedule, generateCupAndPlate, generateCupPlateBowl, generatePlacementRound, generateTableRound, addDays, addMinutes } = require('../lib/schedule');
 const { tryFillFinal, feedOf, slotName, bracketSize, stageName, isThreeGroupFinals, isRoundRobinFirst, isPlacementFinal, isPlacementSlot, matchLabel } = require('../lib/knockoutResult');
 const { getFinalsGroups, getFinalsState } = require('../lib/finalsGroups');
 const { planFinalsGroups, planFinalsKnockouts, insertFinalsRounds } = require('../lib/finalsActions');
 const { findDemoLeague, createDemoLeague } = require('../lib/demoLeague');
 const {
+  isValidDate,
+  isValidTime,
   parseScore,
   parseLeagueInput,
   parseScheduleInput,
@@ -551,8 +553,87 @@ router.get('/league/:id/schedule', (req, res) => {
 
   const groupRounds = getRoundsWithMatches(db, league.id, 'group');
   const pitches = getPitches(db);
+  // Match nights that still have rounds to play (they can be moved to another date).
+  const movableNights = groupRounds
+    .filter((r) => r.matches.some((m) => m.status !== 'played'))
+    .reduce((nights, r) => {
+      let night = nights.find((n) => n.week === r.week_number);
+      if (!night) nights.push((night = { week: r.week_number, date: r.date, rounds: [] }));
+      night.rounds.push(r.round_number);
+      return nights;
+    }, []);
 
-  res.render('admin/schedule', { league, groupRounds, pitches, stats: scheduleStats(league.id) });
+  res.render('admin/schedule', { league, groupRounds, pitches, stats: scheduleStats(league.id), movableNights, saved: req.query.saved || '' });
+});
+
+// Postpone / move a match night: every round of that week that still has games to play goes to a new date
+// (and, optionally, a new first kickoff time). Played rounds stay where they are.
+router.post('/league/:id/schedule/move-night', (req, res) => {
+  const league = getLeague(db, req.params.id);
+  if (!league) return res.status(404).render('404');
+  const week = Number.parseInt(req.body.week, 10);
+  const date = String(req.body.date ?? '').trim();
+  const time = String(req.body.time ?? '').trim();
+  if (!isValidDate(date)) return fail(res, 'Choose the new date for that night.');
+  if (time && !isValidTime(time)) return fail(res, 'The kickoff time must be a valid time (or leave it blank to keep the times).');
+
+  const rounds = db
+    .prepare(
+      `SELECT r.* FROM rounds r
+       WHERE r.league_id = ? AND r.stage = 'group' AND r.week_number = ?
+         AND EXISTS (SELECT 1 FROM matches m WHERE m.round_id = r.id AND m.status != 'played')
+       ORDER BY r.round_number`
+    )
+    .all(league.id, week);
+  if (rounds.length === 0) return fail(res, 'That week has no rounds left to play, so there is nothing to move.');
+  if (!safetyBackup(res, 'move-night')) return;
+
+  const update = db.prepare(
+    `UPDATE rounds SET date = ?, kickoff_time = ?,
+       postponed_from = CASE WHEN date != ? THEN COALESCE(postponed_from, date) ELSE postponed_from END WHERE id = ?`
+  );
+  db.transaction(() => {
+    rounds.forEach((r, i) => {
+      const kickoff = time ? addMinutes(time, i * (league.slot_minutes || 15)) : r.kickoff_time;
+      update.run(date, kickoff, date, r.id);
+    });
+  })();
+  res.redirect(`/admin/league/${league.id}/schedule?saved=moved`);
+});
+
+// An extra league round (counts in the table), paired from the top of the table: 1v2, 3v4 ...
+router.post('/league/:id/add-league-round', (req, res) => {
+  const league = getLeague(db, req.params.id);
+  if (!league) return res.status(404).render('404');
+  const back = `/admin/league/${league.id}/results`;
+  if (scheduleStats(league.id).knockoutRounds > 0) return fail(res, 'The finals have already been drawn, so no more league rounds can be added. Reset them first if you need to.');
+  if (!groupStageComplete(db, league.id)) return fail(res, 'Every league game so far needs a result before another round can be drawn, because it is paired from the table.');
+  const date = String(req.body.date ?? '').trim();
+  const time = String(req.body.time ?? '').trim();
+  if (!isValidDate(date)) return fail(res, 'Choose the date for the extra round.');
+  if (time && !isValidTime(time)) return fail(res, 'The kickoff time must be a valid time (or leave it blank).');
+
+  const standings = computeStandings(db, league.id);
+  const pitchIds = getPitches(db).slice(0, league.num_pitches).map((p) => p.id);
+  if (standings.length < 2 || standings.length % 2 !== 0) return fail(res, 'An extra round needs an even number of teams.');
+  if (pitchIds.length < standings.length / 2) return fail(res, `An extra round for ${standings.length} teams needs ${standings.length / 2} pitches.`);
+
+  const last = db
+    .prepare("SELECT round_number, week_number, date, kickoff_time FROM rounds WHERE league_id = ? AND stage = 'group' ORDER BY round_number DESC LIMIT 1")
+    .get(league.id);
+  const sameNight = db.prepare("SELECT week_number FROM rounds WHERE league_id = ? AND stage = 'group' AND date = ? LIMIT 1").get(league.id, date);
+  const kickoffTime = time || (date === last.date ? addMinutes(last.kickoff_time || '17:00', league.slot_minutes || 15) : league.kickoff_start_time || '17:00');
+  const rounds = generateTableRound({
+    rankedTeamIds: standings.map((s) => s.teamId),
+    pitchIds,
+    roundNumber: last.round_number + 1,
+    weekNumber: sameNight ? sameNight.week_number : last.week_number + 1,
+    date,
+    kickoffTime,
+  });
+  if (!safetyBackup(res, 'extra-round')) return;
+  insertFinalsRounds(db, league.id, rounds);
+  res.redirect(back);
 });
 
 router.post('/league/:id/schedule/generate', (req, res) => {

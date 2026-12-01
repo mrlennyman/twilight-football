@@ -81,6 +81,10 @@ if (!roundsSql.includes("'bowl'")) {
   }
 }
 
+// (after the rebuild above, which would not carry it) the date a postponed round was originally due
+const roundColumns = db.prepare('PRAGMA table_info(rounds)').all().map((c) => c.name);
+if (!roundColumns.includes('postponed_from')) db.exec('ALTER TABLE rounds ADD COLUMN postponed_from TEXT');
+
 const pitchCount = db.prepare('SELECT COUNT(*) AS count FROM pitches').get().count;
 if (pitchCount === 0) {
   const insertPitch = db.prepare('INSERT INTO pitches (label) VALUES (?)');

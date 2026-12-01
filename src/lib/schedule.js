@@ -503,7 +503,23 @@ function generatePlacementRound({ rankedTeamIds, pitchIds, roundNumber, weekNumb
   return [{ roundNumber, weekNumber, stage: 'cup', date, kickoffTime, matches }];
 }
 
+/**
+ * An extra league round (a normal group round that counts in the table): the table is paired off from the top,
+ * 1st v 2nd, 3rd v 4th ... so teams of similar standing meet.
+ */
+function generateTableRound({ rankedTeamIds, pitchIds, roundNumber, weekNumber, date, kickoffTime }) {
+  if (rankedTeamIds.length < 2 || rankedTeamIds.length % 2 !== 0) throw new Error('An extra round needs an even number of teams');
+  const pairs = rankedTeamIds.length / 2;
+  if (pitchIds.length < pairs) throw new Error(`An extra round for ${rankedTeamIds.length} teams needs ${pairs} pitches`);
+  const matches = [];
+  for (let k = 0; k < pairs; k++) {
+    matches.push({ homeTeamId: rankedTeamIds[2 * k], awayTeamId: rankedTeamIds[2 * k + 1], pitchId: pitchIds[k], bracketSlot: null });
+  }
+  return [{ roundNumber, weekNumber, stage: 'group', date, kickoffTime, matches }];
+}
+
 module.exports = {
+  generateTableRound,
   generatePlacementRound,
   generateFinalsRoundRobins,
   generateCupPlateBowl,
