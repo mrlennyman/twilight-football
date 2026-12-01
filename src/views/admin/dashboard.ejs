@@ -35,6 +35,9 @@
             <a href="/admin/league/<%= league.id %>/navigation">Menu</a>
             <a href="/admin/league/<%= league.id %>/standings-display">Table display</a>
             <a href="/admin/league/<%= league.id %>/finals-format">Finals</a>
+            <form method="POST" action="/admin/league/<%= league.id %>/practice-copy" class="inline-form" onsubmit="return confirm('Make a hidden practice copy of this league? Anything you enter in the copy will not touch the real league.')">
+              <button type="submit" class="link-button">Practice copy</button>
+            </form>
             <form method="POST" action="/admin/league/<%= league.id %>/visibility" class="inline-form visibility-form">
               <input type="hidden" name="hidden" value="<%= league.hidden ? '0' : '1' %>">
               <button type="submit" class="link-button"><%= league.hidden ? 'Show on public site' : 'Hide from public' %></button>

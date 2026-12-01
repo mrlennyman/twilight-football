@@ -9,6 +9,7 @@ const { isKo8Slot, ko8Tag, generateKnockout8, ko8Dependents, fillKnockout8 } = r
 const { getFinalsGroups, getFinalsState } = require('../lib/finalsGroups');
 const { planFinalsGroups, planFinalsKnockouts, insertFinalsRounds } = require('../lib/finalsActions');
 const { findDemoLeague, createDemoLeague } = require('../lib/demoLeague');
+const { copyLeagueForPractice } = require('../lib/practiceCopy');
 const {
   isValidDate,
   isValidTime,
@@ -327,6 +328,21 @@ router.post('/scorers/:id/password', (req, res) => {
 router.post('/scorers/:id/delete', (req, res) => {
   db.prepare('DELETE FROM scorers WHERE id = ?').run(Number(req.params.id));
   res.redirect('/admin/scorers?saved=1');
+});
+
+// ---------- Practice copy of a league (hidden; nothing in it touches the original) ----------
+
+router.post('/league/:id/practice-copy', (req, res) => {
+  const league = getLeague(db, req.params.id);
+  if (!league) return res.status(404).render('404');
+  let newId;
+  try {
+    newId = copyLeagueForPractice(db, league.id);
+  } catch (err) {
+    console.error('Could not make a practice copy:', err);
+    return fail(res, `Could not make a practice copy: ${err.message}`, 500);
+  }
+  res.redirect(`/admin/league/${newId}/results`);
 });
 
 // ---------- Example league (fully played, hidden from the public) ----------
