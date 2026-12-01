@@ -7,7 +7,7 @@ test('an extra league round pairs the table off from the top', () => {
   const [round] = generateTableRound({ rankedTeamIds: [5, 6, 7, 8, 9, 10, 11, 12], pitchIds: [1, 2, 3, 4], roundNumber: 15, weekNumber: 5, date: '2026-12-02', kickoffTime: '17:30' });
   assert.equal(round.stage, 'group');
   assert.deepEqual(round.matches.map((m) => [m.homeTeamId, m.awayTeamId, m.pitchId, m.bracketSlot]), [
-    [5, 6, 1, null], [7, 8, 2, null], [9, 10, 3, null], [11, 12, 4, null],
+    [5, 6, 1, 'extra'], [7, 8, 2, 'extra'], [9, 10, 3, 'extra'], [11, 12, 4, 'extra'],
   ]);
   assert.throws(() => generateTableRound({ rankedTeamIds: [1, 2, 3], pitchIds: [1], roundNumber: 1, weekNumber: 1, date: 'x', kickoffTime: '17:00' }), /even number/);
 });
@@ -66,38 +66,47 @@ test('postponing: the unplayed rounds of a night move to a new date, and the pub
   assert.deepEqual(rounds().filter((r) => r.week_number === 5).map((r) => r.kickoff_time), ['17:00', '17:15']);
 });
 
-test('an extra league round is drawn from the table once everything so far is scored', async () => {
+test('an extra league round can be added ahead of time, taken back, and drawn again', async () => {
   const found = async () => (await h.request('GET', `/admin/league/${id}/results?week=5`)).text;
   assert.match(await found(), /Add an extra league round/);
-  assert.match(await found(), /Available once every league game so far has a result/);
 
-  const early = await post('/add-league-round', { date: '2026-12-02' });
-  assert.equal(early.status, 400);
-  assert.match(early.text, /needs a result before another round/);
-
-  await playRound(13);
-  await playRound(14);
-  assert.match(await found(), /Draw the extra round/);
-
-  const table = (await h.request('GET', `/league/${id}`)).text;
-  const order = [...table.matchAll(/data-team-id="(\d+)"/g)].map((m) => Number(m[1]));
-  assert.equal(order.length, 8);
-
-  assert.equal((await post('/add-league-round', { date: '2026-12-02' })).status, 302);
-  const extra = rounds().at(-1);
+  // today: rounds 13 and 14 are still to be played tomorrow, and the extra game is added now
+  const tableNow = (await h.request('GET', `/league/${id}`)).text;
+  const orderNow = [...tableNow.matchAll(/data-team-id="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.equal((await post('/add-league-round', { date: '2026-12-02' })).status, 302, 'allowed before the earlier games are scored');
+  let extra = rounds().at(-1);
   assert.equal(extra.round_number, 15);
   assert.equal(extra.date, '2026-12-02');
   assert.equal(extra.week_number, 5, 'the same night as rounds 13 and 14');
-  assert.equal(extra.kickoff_time, '17:30', 'straight after the last round');
-  const ms = h.db.prepare('SELECT home_team_id AS h, away_team_id AS a, bracket_slot FROM matches WHERE round_id = ? ORDER BY pitch_id').all(extra.id);
-  assert.deepEqual(ms.map((m) => [m.h, m.a]), [[order[0], order[1]], [order[2], order[3]], [order[4], order[5]], [order[6], order[7]]], '1v2, 3v4, 5v6, 7v8 from the table');
-  assert.ok(ms.every((m) => m.bracket_slot === null));
+  assert.equal(extra.kickoff_time, '17:30', 'straight after round 14');
+  const pairs = () => h.db.prepare('SELECT home_team_id AS h, away_team_id AS a, bracket_slot FROM matches WHERE round_id = ? ORDER BY pitch_id').all(rounds().at(-1).id);
+  assert.deepEqual(pairs().map((m) => [m.h, m.a]), [[orderNow[0], orderNow[1]], [orderNow[2], orderNow[3]], [orderNow[4], orderNow[5]], [orderNow[6], orderNow[7]]], '1v2, 3v4, 5v6, 7v8 from the table as it stands now');
+  assert.ok(pairs().every((m) => m.bracket_slot === 'extra'));
 
-  // it counts in the league table, and another cannot be drawn until it is scored
-  assert.equal((await post('/add-league-round', { date: '2026-12-09' })).status, 400);
+  // parents see it, labelled as an extra round
+  const pub = (await h.request('GET', `/league/${id}/fixtures?week=5`)).text;
+  assert.match(pub, /Round 15 \(extra round\)/);
+
+  // it can be taken back while nothing in it is played, and an ordinary round never can
+  assert.match(await found(), /Remove Round 15/);
+  assert.equal((await post('/remove-extra-round')).status, 302);
+  assert.equal(rounds().at(-1).round_number, 14);
+  assert.equal((await post('/remove-extra-round')).status, 400, 'round 14 is an ordinary round: it cannot be removed');
+  assert.equal(h.db.prepare("SELECT COUNT(*) AS n FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND r.round_number = 15").get(id).n, 0);
+
+  // the night happens, then the extra round is drawn from the table AFTER rounds 13 and 14
+  await playRound(13);
+  await playRound(14);
+  const table = (await h.request('GET', `/league/${id}`)).text;
+  const order = [...table.matchAll(/data-team-id="(\d+)"/g)].map((m) => Number(m[1]));
+  assert.equal((await post('/add-league-round', { date: '2026-12-02' })).status, 302);
+  extra = rounds().at(-1);
+  assert.equal(extra.round_number, 15);
+  assert.deepEqual(pairs().map((m) => [m.h, m.a]), [[order[0], order[1]], [order[2], order[3]], [order[4], order[5]], [order[6], order[7]]]);
+
+  // once a result is entered in it, it can no longer be removed
   await playRound(15);
-  const played = (await h.request('GET', `/league/${id}`)).text.match(/<td>15<\/td>|<td>\d+<\/td>/g);
-  assert.ok(played);
+  assert.equal((await post('/remove-extra-round')).status, 400);
   assert.equal(h.db.prepare("SELECT COUNT(*) AS n FROM matches m JOIN rounds r ON r.id = m.round_id WHERE r.league_id = ? AND r.stage = 'group' AND m.status = 'played'").get(id).n, 60);
 
   // a second extra round, on another night (the 9th), gets a new week and the usual first kickoff
@@ -126,7 +135,7 @@ test('a scorer cannot move nights or add rounds', async () => {
   await h.request('POST', '/admin/scorers', { name: 'Sam', password: 'sideline-1', league_id: String(id) });
   const login = await fetch(h.base + '/admin/login', { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ name: 'Sam', password: 'sideline-1' }).toString() });
   const cookie = login.headers.get('set-cookie').split(';')[0];
-  for (const [url, form] of [[`/admin/league/${id}/schedule/move-night`, { week: '5', date: '2026-12-20' }], [`/admin/league/${id}/add-league-round`, { date: '2026-12-20' }]]) {
+  for (const [url, form] of [[`/admin/league/${id}/schedule/move-night`, { week: '5', date: '2026-12-20' }], [`/admin/league/${id}/add-league-round`, { date: '2026-12-20' }], [`/admin/league/${id}/remove-extra-round`, {}]]) {
     const res = await fetch(h.base + url, { method: 'POST', redirect: 'manual', headers: { cookie, 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(form).toString() });
     assert.equal(res.status, 403, url);
   }

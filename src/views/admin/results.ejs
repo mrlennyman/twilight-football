@@ -27,19 +27,21 @@
   <% if (!scorer && !groupLocked) { %>
     <details>
       <summary>Add an extra league round (paired from the table)</summary>
-      <% if (stageComplete) { %>
-        <form method="POST" action="/admin/league/<%= league.id %>/add-league-round" class="admin-form">
-          <p class="muted">Pairs the table from the top - 1st v 2nd, 3rd v 4th and so on - as one more league round that counts in the table. Use it on the night after the last round is scored, or any later date.</p>
-          <label>Date
-            <input type="date" name="date" required>
-          </label>
-          <label>Kickoff <span class="muted">(blank = straight after the last round if it is the same night, otherwise the usual first kickoff)</span>
-            <input type="time" name="time">
-          </label>
-          <button type="submit">Draw the extra round</button>
+      <form method="POST" action="/admin/league/<%= league.id %>/add-league-round" class="admin-form">
+        <p class="muted">Adds one more league round that counts in the table: the table is paired from the top - 1st v 2nd, 3rd v 4th and so on. You can add it ahead of time, so parents see it on the Fixtures page. <strong>If earlier games haven't been scored yet, the pairs come from the table as it stands right now.</strong> To pair from a later table, add it after those games are scored.</p>
+        <label>Date
+          <input type="date" name="date" required>
+        </label>
+        <label>Kickoff <span class="muted">(blank = straight after the last round if it is the same night, otherwise the usual first kickoff)</span>
+          <input type="time" name="time">
+        </label>
+        <button type="submit">Add the extra round</button>
+      </form>
+      <% if (removableExtra) { %>
+        <form method="POST" action="/admin/league/<%= league.id %>/remove-extra-round" class="admin-form" onsubmit="return confirm('Remove Round <%= removableExtra.round_number %>? Nothing in it has been played.')">
+          <p class="muted">The newest round (Round <%= removableExtra.round_number %>, <%= formatDate(removableExtra.date) %>) is an extra round with no results, so it can be taken back and drawn again.</p>
+          <button type="submit" class="btn btn-light btn-sm">Remove Round <%= removableExtra.round_number %></button>
         </form>
-      <% } else { %>
-        <p class="muted">Available once every league game so far has a result, because it is paired from the table.</p>
       <% } %>
     </details>
   <% } %>

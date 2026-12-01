@@ -602,13 +602,34 @@ router.post('/league/:id/schedule/move-night', (req, res) => {
   res.redirect(`/admin/league/${league.id}/schedule?saved=moved`);
 });
 
+// The newest extra round, if it can still be taken back (no results in it): so it can be drawn again later.
+function removableExtraRound(leagueId) {
+  const last = db.prepare("SELECT * FROM rounds WHERE league_id = ? AND stage = 'group' ORDER BY round_number DESC LIMIT 1").get(leagueId);
+  if (!last) return null;
+  const ms = db.prepare('SELECT status, bracket_slot FROM matches WHERE round_id = ?').all(last.id);
+  return ms.length > 0 && ms.every((m) => m.bracket_slot === 'extra' && m.status !== 'played') ? last : null;
+}
+
+router.post('/league/:id/remove-extra-round', (req, res) => {
+  const league = getLeague(db, req.params.id);
+  if (!league) return res.status(404).render('404');
+  const round = removableExtraRound(league.id);
+  if (!round) return fail(res, 'There is no extra round that can be removed: it has to be the newest round, added with "Add an extra league round", with no results in it.');
+  if (scheduleStats(league.id).knockoutRounds > 0) return fail(res, 'The finals have been drawn, so the league rounds are locked.');
+  if (!safetyBackup(res, 'remove-extra-round')) return;
+  db.transaction(() => {
+    db.prepare('DELETE FROM matches WHERE round_id = ?').run(round.id);
+    db.prepare('DELETE FROM rounds WHERE id = ?').run(round.id);
+  })();
+  res.redirect(`/admin/league/${league.id}/results`);
+});
+
 // An extra league round (counts in the table), paired from the top of the table: 1v2, 3v4 ...
 router.post('/league/:id/add-league-round', (req, res) => {
   const league = getLeague(db, req.params.id);
   if (!league) return res.status(404).render('404');
   const back = `/admin/league/${league.id}/results`;
   if (scheduleStats(league.id).knockoutRounds > 0) return fail(res, 'The finals have already been drawn, so no more league rounds can be added. Reset them first if you need to.');
-  if (!groupStageComplete(db, league.id)) return fail(res, 'Every league game so far needs a result before another round can be drawn, because it is paired from the table.');
   const date = String(req.body.date ?? '').trim();
   const time = String(req.body.time ?? '').trim();
   if (!isValidDate(date)) return fail(res, 'Choose the date for the extra round.');
@@ -779,6 +800,7 @@ router.get('/league/:id/results', (req, res) => {
   const plateRounds = getRoundsWithMatches(db, league.id, 'plate');
   const bowlRounds = getRoundsWithMatches(db, league.id, 'bowl');
   const finalsGroups = isRoundRobinFirst(league) ? getFinalsGroups(db, league.id) : [];
+  const removableExtra = removableExtraRound(league.id);
   const finalsState = isRoundRobinFirst(league) ? getFinalsState(db, league.id, finalsGroups) : null;
 
   res.render('admin/results', {
@@ -794,6 +816,7 @@ router.get('/league/:id/results', (req, res) => {
     bowlRounds,
     finalsGroups,
     finalsState,
+    removableExtra,
     tieBlocks: getOpenTieBlocks(db, league.id, standings),
     missed: missedResults(league.id),
     groupLocked: cupRounds.length > 0 || plateRounds.length > 0 || bowlRounds.length > 0,

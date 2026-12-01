@@ -513,7 +513,7 @@ function generateTableRound({ rankedTeamIds, pitchIds, roundNumber, weekNumber, 
   if (pitchIds.length < pairs) throw new Error(`An extra round for ${rankedTeamIds.length} teams needs ${pairs} pitches`);
   const matches = [];
   for (let k = 0; k < pairs; k++) {
-    matches.push({ homeTeamId: rankedTeamIds[2 * k], awayTeamId: rankedTeamIds[2 * k + 1], pitchId: pitchIds[k], bracketSlot: null });
+    matches.push({ homeTeamId: rankedTeamIds[2 * k], awayTeamId: rankedTeamIds[2 * k + 1], pitchId: pitchIds[k], bracketSlot: 'extra' });
   }
   return [{ roundNumber, weekNumber, stage: 'group', date, kickoffTime, matches }];
 }
